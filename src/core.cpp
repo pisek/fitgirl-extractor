@@ -380,6 +380,26 @@ std::string clean_error(const std::string & message) {
 	return m;
 }
 
+std::size_t error_log::add(const std::string & message) {
+	for(auto & entry : seen) {
+		if(entry.first == message) {
+			entry.second++;
+			repeated++;
+			return entry.second;
+		}
+	}
+	seen.emplace_back(message, 1);
+	return 1;
+}
+
+const std::vector<std::pair<std::string, std::size_t>> & error_log::entries() const {
+	return seen;
+}
+
+std::size_t error_log::repeats() const {
+	return repeated;
+}
+
 std::string quote_arg(const std::string & arg) {
 	if(!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string::npos) {
 		return arg;

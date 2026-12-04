@@ -244,6 +244,7 @@ archive_result run_archive(const prepared_tools & tools, const std::string & com
 	}
 
 	archive_result r;
+	error_log seen_errors;
 	bool tty = util::isatty(1) != 0;
 	bool progress_shown = false;
 	long long total_files = -1, orig_mb = -1, comp_mb = -1;
@@ -270,8 +271,11 @@ archive_result run_archive(const prepared_tools & tools, const std::string & com
 			}
 			case worker_line::error: {
 				end_progress();
-				r.errors.push_back(clean_error(line.text));
-				std::cout << "    ERROR: " << r.errors.back() << std::endl;
+				std::string msg = clean_error(line.text);
+				if(seen_errors.add(msg) == 1) {
+					r.errors.push_back(msg);
+					std::cout << "    ERROR: " << msg << std::endl;
+				}
 				break;
 			}
 			case worker_line::result: {
@@ -306,6 +310,9 @@ archive_result run_archive(const prepared_tools & tools, const std::string & com
 	end_progress();
 	if(job.timed_out) {
 		r.errors.push_back("timed out after " + std::to_string(timeout_ms / 1000) + " s");
+	}
+	if(seen_errors.repeats() > 0) {
+		std::cout << "    (" << seen_errors.repeats() << " identical error lines suppressed)" << std::endl;
 	}
 	if(command == "l" && total_files >= 0) {
 		std::cout << "    " << total_files << " files, " << orig_mb << " MB unpacked, " << comp_mb << " MB packed"
@@ -411,6 +418,16 @@ int run(const options & o) {
 	std::string wine = wine_version();
 	if(!wine.empty()) {
 		log("Running under " + wine);
+		// unarc.dll and its CLS plugins probe the 32-bit address space with huge VirtualAlloc
+		// calls, and Wine logs every failed probe as err:virtual — thousands of console lines
+		// that look fatal but never affect the result (issue #1). Wine's debug output bypasses
+		// the worker's redirected std handles, so silence it where it starts: Wine re-reads
+		// WINEDEBUG at every process start, and workers and CLS helpers inherit this
+		// environment. A WINEDEBUG set by the user always wins.
+		if(GetEnvironmentVariableA("WINEDEBUG", nullptr, 0) == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+			SetEnvironmentVariableA("WINEDEBUG", "-all");
+			log("Hiding Wine's diagnostics (WINEDEBUG=err+fixme restores them)");
+		}
 	}
 
 	if(!o.skip_bin_check && !o.list) {

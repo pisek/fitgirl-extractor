@@ -180,6 +180,24 @@ void test_worker_lines() {
 	CHECK(fg::parse_worker_line("0144:err:virtual:something").kind == fg::worker_line::other);
 }
 
+void test_error_log() {
+	fg::error_log log;
+	CHECK_EQ(log.add("archive data corrupted (decompression fails)"), std::size_t(1));
+	CHECK_EQ(log.add("archive data corrupted (decompression fails)"), std::size_t(2));
+	CHECK_EQ(log.add("archive data corrupted (decompression fails)"), std::size_t(3));
+	CHECK_EQ(log.add("Can't open read file mapping!"), std::size_t(1));
+	CHECK_EQ(log.entries().size(), std::size_t(2));
+	CHECK_EQ(log.entries()[0].first, std::string("archive data corrupted (decompression fails)"));
+	CHECK_EQ(log.entries()[0].second, std::size_t(3));
+	CHECK_EQ(log.entries()[1].first, std::string("Can't open read file mapping!"));
+	CHECK_EQ(log.entries()[1].second, std::size_t(1));
+	CHECK_EQ(log.repeats(), std::size_t(2));
+
+	fg::error_log fresh;
+	CHECK(fresh.entries().empty());
+	CHECK_EQ(fresh.repeats(), std::size_t(0));
+}
+
 void test_quote_arg() {
 	CHECK_EQ(fg::quote_arg("plain"), std::string("plain"));
 	CHECK_EQ(fg::quote_arg(""), std::string("\"\""));
@@ -201,6 +219,7 @@ int main() {
 	test_cls_namespace();
 	test_large_address_aware();
 	test_worker_lines();
+	test_error_log();
 	test_quote_arg();
 	std::cout << checks - failures << "/" << checks << " checks passed\n";
 	return failures ? 1 : 0;
