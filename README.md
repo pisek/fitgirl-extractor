@@ -41,7 +41,9 @@ Unix paths work as they are (they're mapped to Wine's `Z:` drive). Any Wine pref
 
 `wine` stands for any Wine with WoW64 support, e.g. Heroic's
 `"$HOME/Library/Application Support/heroic/tools/wine/Wine-11.18/Contents/Resources/wine/bin/wine"`.
-Set `WINEDEBUG=-all` to silence Wine's diagnostics. On Windows, run the exe directly.
+Workers run with Wine's diagnostics hidden by default (`WINEDEBUG=-all`, because unarc's
+harmless memory probing floods the console otherwise — see "Incompatibilities" below).
+Set `WINEDEBUG=err+fixme` to see Wine's debug output again. On Windows, run the exe directly.
 
 | Option | Meaning |
 |---|---|
@@ -86,6 +88,12 @@ found problems, 2 on other errors.
 - **unarc.dll memory probe.** It binary-searches the largest free memory block with `(lo+hi)/2` in 32 bits.
   In a large-address-aware (4 GB) process this overflows and loops forever on `VirtualAlloc(size 0)`.
   The exe is therefore built **without** `LARGE_ADDRESS_AWARE`; the worker refuses to run otherwise and CI checks it.
+- **Wine debug-channel flood.** The probes above (and CLS plugins doing their own allocation
+  probing) make Wine log every failed `VirtualAlloc` as `err:virtual:allocate_virtual_memory`,
+  thousands of console lines that look fatal but never affect the result (issue #1). Wine's debug
+  output bypasses the worker's redirected std handles, so the orchestrator starts its workers with
+  `WINEDEBUG=-all` unless `WINEDEBUG` is already set. Worker `ERROR` lines that repeat verbatim are
+  collapsed to the first occurrence plus a repeat count.
 - **Standard handle reuse.** While cleaning up after external tools, `unarc.dll` closes the process's
   standard output handle. Wine hands the same handle value to the next file it creates, so anything
   printed to stdout afterwards lands *inside an extracted game file* (in the tested pack, the last file of

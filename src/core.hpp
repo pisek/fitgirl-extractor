@@ -83,6 +83,24 @@ worker_line parse_worker_line(const std::string & line);
 // Strips unarc's own "ERROR: " prefix from an error message.
 std::string clean_error(const std::string & message);
 
+// Counts repeated identical worker ERROR messages so the console can show each distinct
+// message once (issue #1: some packs repeat the same non-fatal error hundreds of times).
+class error_log {
+public:
+	// Records one message; returns how many times it has been seen so far (1 = first).
+	std::size_t add(const std::string & message);
+
+	// Distinct messages in first-seen order, paired with their occurrence counts.
+	const std::vector<std::pair<std::string, std::size_t>> & entries() const;
+
+	// Total number of repeated (non-first) occurrences across all messages.
+	std::size_t repeats() const;
+
+private:
+	std::vector<std::pair<std::string, std::size_t>> seen;
+	std::size_t repeated = 0;
+};
+
 // Quotes one argument for a Windows command line (CommandLineToArgvW rules).
 std::string quote_arg(const std::string & arg);
 
