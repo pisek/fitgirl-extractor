@@ -413,6 +413,17 @@ int run(const options & o) {
 		log("Running under " + wine);
 	}
 
+	// unarc.dll starts its codec helpers (cls-srep_x64.exe, ...) through the current
+	// directory.  NoDefaultCurrentDirectoryInExePath (set by some shells and agent
+	// harnesses) removes the current directory from the executable search path, so
+	// every external method fails with the generic "archive data corrupted
+	// (decompression fails)".  Scrub it before any helper is spawned.
+	if(GetEnvironmentVariableA("NoDefaultCurrentDirectoryInExePath", nullptr, 0) != 0 ||
+	   GetLastError() != ERROR_ENVVAR_NOT_FOUND) {
+		SetEnvironmentVariableA("NoDefaultCurrentDirectoryInExePath", nullptr);
+		log("Removing NoDefaultCurrentDirectoryInExePath from the environment (it breaks unarc's codec helpers)");
+	}
+
 	if(!o.skip_bin_check && !o.list) {
 		check_bins(pack, archives);
 	}
