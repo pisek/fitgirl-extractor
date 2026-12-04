@@ -115,7 +115,7 @@ found problems, 2 on other errors.
 | Pack | Methods | Result |
 |---|---|---|
 | Rivage (2 × .bin, 3.0 GB) | `xt3d9a`, `doodle9ka/9ma` (Oodle), `srep`, `magic2`, `dispack070`, `delta`, `rzwb` (Razor) | 38/38 files MD5-verified, ~2 min, Wine-11.18 on macOS 26 (Apple Silicon) |
-| Planet Zoo 2 HV (4 × .bin, 15 GB) | CLS set: `srep`, `lollypop`, `magic2`/`magic2l`; Oodle, Razor, `preflate`, `hif2raw`, `xt3d9a` | 4970/5019 files MD5-verified, 0 bad; the 49 missing are the pack's own post-install `fgpack.exe` outputs, not extraction failures. Launched from a shell that sets `NoDefaultCurrentDirectoryInExePath`. Wine-11.23 on Linux (CachyOS) |
+| Planet Zoo 2 HV (4 × .bin, 15 GB) | CLS set: `srep`, `lollypop`, `magic2`/`magic2l`; Oodle, Razor, `preflate`, `hif2raw`, `xt3d9a` | 4970/5019 files MD5-verified, 0 bad; the remaining 49 are rebuilt by the pack's own post-install steps (`work\work\fgpack.exe` chunk conversion, then an `x5n.exe` dir-patch against `new.x5n`), which the tool does not replay — replaying them manually under Wine completes the game to 5019/5019. Launched from a shell that sets `NoDefaultCurrentDirectoryInExePath`. Wine-11.23 on Linux (CachyOS) |
 
 ## Development
 
