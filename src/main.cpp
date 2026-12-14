@@ -435,9 +435,13 @@ int run(const options & o) {
 	fs::path installer = work / "setup";
 	extract_setup(setup, installer);
 	// CLS.ini uses {app} only for temp paths (TempPath, ldmfTempPath); pointing it at the game folder
-	// itself breaks magic2l's temp handling, so it gets the temp folder.
+	// itself breaks magic2l's temp handling, so it gets the temp folder. The installer also fills in
+	// "fgrplc", seen as a thread count (Forbidden Solitaire's arc.ini: `bzip3.exe -dc -j fgrplc`);
+	// left as is, bzip3 rejects it and outputs nothing, and the next stage (srep) fails.
+	DWORD threads = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
 	std::vector<std::pair<std::string, std::string>> replacements = {
 		{ "{app}", win(temp) }, { "{src}", win(pack) }, { "{tmp}", win(installer / "tmp") },
+		{ "fgrplc", std::to_string(threads ? threads : 1) },
 	};
 	prepared_tools tools = prepare_tools(installer / "tmp", replacements);
 
