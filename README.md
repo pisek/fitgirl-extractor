@@ -62,8 +62,9 @@ found problems, 2 on other errors.
 1. Checks the `.bin` files against `MD5\fitgirl-bins.md5`.
 2. Unpacks the installer's files from `setup.exe` (embedded innoextract) into `<dest>\.fgtmp`.
    Its `tmp\` folder contains `unarc.dll`, `arc.ini`, the CLS plugins and the external tools.
-3. Fills in Inno Setup placeholders in their `.ini` files (`{src}`, `{tmp}`, and `{app}`, which `CLS.ini` only uses
-   for temp paths, so it's mapped to `<dest>\.fgtmp\tmp` to keep helper temp files out of the game folder)
+3. Fills in the installer's placeholders in their `.ini` files (`{src}`, `{tmp}`, `{app}`, which `CLS.ini` only uses
+   for temp paths, so it's mapped to `<dest>\.fgtmp\tmp` to keep helper temp files out of the game folder, and
+   `fgrplc`, a thread count some packs pass to `bzip3.exe -j`, set to the number of logical processors)
    and applies the CLS namespace fix (see below).
 4. Unpacks each archive in a worker process (the same exe, started with `--worker`), which loads `unarc.dll` and calls
    `FreeArcExtract(callback, "x", "-o+", "-dp<dest>", "-w<dest>\.fgtmp\tmp", "-cfg<tmp>\arc.ini", "--", <archive>, NULL)`.
@@ -111,6 +112,7 @@ found problems, 2 on other errors.
 | Pack | Methods | Result |
 |---|---|---|
 | Rivage (2 × .bin, 3.0 GB) | `xt3d9a`, `doodle9ka/9ma` (Oodle), `srep`, `magic2`, `dispack070`, `delta`, `rzwb` (Razor) | 38/38 files MD5-verified, ~2 min, Wine-11.18 on macOS 26 (Apple Silicon) |
+| Forbidden Solitaire (6 × .bin, 1.1 GB) | `bz3` (bzip3, `-j fgrplc`) feeding `srep` in `fg-01.bin` | 1912/1912 files MD5-verified, Wine-11.22 on Arch Linux (x86-64) |
 
 ## Development
 
