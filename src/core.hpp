@@ -20,6 +20,8 @@ struct options {
 	std::string pack;
 	std::string dest;
 	bool list = false;
+	bool setup_only = false;
+	bool verify_only = false;
 	std::vector<std::string> only;
 	std::vector<std::string> exclude;
 	bool skip_bin_check = false;

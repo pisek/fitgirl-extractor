@@ -23,6 +23,9 @@ const char usage_text[] =
 	"Options:\n"
 	"  -d, --dest DIR      where to unpack the game (required unless --list)\n"
 	"      --list          only list archive contents\n"
+	"      --setup-only    only unpack the installer's files into DIR\\.fgtmp\\setup\n"
+	"                      and keep them (its tools are in tmp\\)\n"
+	"      --verify-only   only verify DIR against _Redist\\*.md5 (no PACK_DIR)\n"
 	"      --only GLOB     unpack only matching .bin files (repeatable)\n"
 	"      --exclude GLOB  skip matching .bin files (repeatable), e.g. 'fg-selective-*'\n"
 	"      --skip-bin-check  don't check the .bin files against MD5\\*.md5 first\n"
@@ -92,6 +95,10 @@ options parse_args(const std::vector<std::string> & args) {
 			}
 		} else if(arg == "--list") {
 			o.list = true;
+		} else if(arg == "--setup-only") {
+			o.setup_only = true;
+		} else if(arg == "--verify-only") {
+			o.verify_only = true;
 		} else if(arg == "--skip-bin-check") {
 			o.skip_bin_check = true;
 		} else if(arg == "--skip-verify") {
@@ -109,8 +116,11 @@ options parse_args(const std::vector<std::string> & args) {
 	if(o.help || o.show_version) {
 		return o;
 	}
-	if(o.pack.empty()) {
-		throw usage_error("no pack directory given");
+	if(o.list + o.setup_only + o.verify_only > 1) {
+		throw usage_error("--list, --setup-only and --verify-only exclude each other");
+	}
+	if(o.verify_only ? !o.pack.empty() : o.pack.empty()) {
+		throw usage_error(o.verify_only ? "--verify-only takes no pack directory" : "no pack directory given");
 	}
 	if(!o.list && o.dest.empty()) {
 		throw usage_error("--dest is required (or use --list)");

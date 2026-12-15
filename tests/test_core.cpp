@@ -69,6 +69,15 @@ void test_parse_args() {
 	CHECK_EQ(o.timeout_hours, 0.5);
 	CHECK(o.verbose && o.skip_verify && !o.skip_bin_check && !o.list);
 
+	fg::options s = fg::parse_args({ "--setup-only", "Pack", "-d", "Game" });
+	CHECK(s.setup_only && !s.verify_only && !s.list);
+	fg::options v = fg::parse_args({ "--verify-only", "-d", "Game" });
+	CHECK(v.verify_only && v.pack.empty());
+	CHECK(throws<fg::usage_error>([] { fg::parse_args({ "--verify-only", "Pack", "-d", "Game" }); }));
+	CHECK(throws<fg::usage_error>([] { fg::parse_args({ "--verify-only" }); }));               // no --dest
+	CHECK(throws<fg::usage_error>([] { fg::parse_args({ "--setup-only", "-d", "Game" }); }));  // no pack
+	CHECK(throws<fg::usage_error>([] { fg::parse_args({ "--setup-only", "--list", "Pack" }); }));
+
 	fg::options l = fg::parse_args({ "--list", "/Users/me/Pack" });
 	CHECK(l.list && l.dest.empty() && l.pack == "/Users/me/Pack");
 	CHECK(fg::parse_args({ "--dest=X", "--", "-odd-name" }).pack == "-odd-name");

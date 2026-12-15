@@ -47,6 +47,8 @@ Set `WINEDEBUG=-all` to silence Wine's diagnostics. On Windows, run the exe dire
 |---|---|
 | `-d, --dest DIR` | where to unpack the game (required unless `--list`) |
 | `--list` | only list archive contents |
+| `--setup-only` | only unpack the installer's files into `<dest>\.fgtmp\setup` and keep them: its tools (`tmp\`, with the placeholders filled in and the CLS fix applied) can then replay post-install commands |
+| `--verify-only` | only verify `<dest>` against `_Redist\*.md5` (no pack folder), e.g. after post-install steps |
 | `--only GLOB` / `--exclude GLOB` | choose `.bin` files, e.g. `--exclude 'fg-selective-*'` (repeatable; `*`, `?` and `[...]`, case-insensitive) |
 | `--skip-bin-check` | don't check the `.bin` files against `MD5\*.md5` first |
 | `--skip-verify` | don't verify unpacked files against `_Redist\*.md5` |

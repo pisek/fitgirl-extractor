@@ -375,16 +375,30 @@ int verify_dest(const fs::path & dest) {
 	return good ? 1 : 0;
 }
 
-// Removes the work directory however run() ends.
+// Removes the work directory however run() ends, unless told to keep it.
 struct scoped_remove {
 	fs::path path;
+	bool keep = false;
 	~scoped_remove() {
-		boost::system::error_code ec;
-		fs::remove_all(path, ec);
+		if(!keep) {
+			boost::system::error_code ec;
+			fs::remove_all(path, ec);
+		}
 	}
 };
 
 int run(const options & o) {
+	if(o.verify_only) {
+		fs::path dest = full_path(host_path(o.dest));
+		if(!fs::is_directory(dest)) {
+			throw fatal_error("destination " + dest.string() + " does not exist");
+		}
+		if(verify_dest(dest) == 0) {
+			std::cout << "\nVerification found problems (see above)." << std::endl;
+			return 1;
+		}
+		return 0;
+	}
 	fs::path pack = full_path(host_path(o.pack));
 	if(!fs::is_directory(pack)) {
 		throw fatal_error("pack directory " + pack.string() + " does not exist");
@@ -399,21 +413,24 @@ int run(const options & o) {
 			bins.push_back(p.filename().string());
 		}
 	}
-	std::vector<std::string> archives = select_names(bins, o.only, o.exclude);
-	if(archives.empty()) {
-		throw fatal_error("no .bin archives selected in " + pack.string());
+	std::vector<std::string> archives;
+	if(!o.setup_only) {
+		archives = select_names(bins, o.only, o.exclude);
+		if(archives.empty()) {
+			throw fatal_error("no .bin archives selected in " + pack.string());
+		}
+		std::string names;
+		for(const std::string & name : archives) {
+			names += (names.empty() ? "" : ", ") + name;
+		}
+		log("Archives: " + names);
 	}
-	std::string names;
-	for(const std::string & name : archives) {
-		names += (names.empty() ? "" : ", ") + name;
-	}
-	log("Archives: " + names);
 	std::string wine = wine_version();
 	if(!wine.empty()) {
 		log("Running under " + wine);
 	}
 
-	if(!o.skip_bin_check && !o.list) {
+	if(!o.skip_bin_check && !o.list && !o.setup_only) {
 		check_bins(pack, archives);
 	}
 
@@ -440,6 +457,11 @@ int run(const options & o) {
 		{ "{app}", win(temp) }, { "{src}", win(pack) }, { "{tmp}", win(installer / "tmp") },
 	};
 	prepared_tools tools = prepare_tools(installer / "tmp", replacements);
+	if(o.setup_only) {
+		cleanup.keep = true;
+		log("Installer files kept in " + installer.string());
+		return 0;
+	}
 
 	std::vector<std::string> failed;
 	for(const std::string & name : archives) {
