@@ -25,6 +25,9 @@ std::string narrow(const std::wstring & wide);
 std::string utf8_to_ansi(const std::string & utf8);
 std::string ansi_to_utf8(const std::string & ansi);
 
+// Text in the given Windows code page, as UTF-8.
+std::string to_utf8(const std::string & text, unsigned code_page);
+
 std::string error_message(unsigned long code);
 
 // Wine version if running under Wine, empty string otherwise.

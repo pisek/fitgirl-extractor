@@ -58,12 +58,16 @@ std::string utf8_to_ansi(const std::string & utf8) {
 }
 
 std::string ansi_to_utf8(const std::string & ansi) {
-	if(ansi.empty()) {
+	return to_utf8(ansi, CP_ACP);
+}
+
+std::string to_utf8(const std::string & text, unsigned code_page) {
+	if(text.empty()) {
 		return std::string();
 	}
-	int n = MultiByteToWideChar(CP_ACP, 0, ansi.data(), int(ansi.size()), nullptr, 0);
+	int n = MultiByteToWideChar(code_page, 0, text.data(), int(text.size()), nullptr, 0);
 	std::wstring wide(std::size_t(n), L'\0');
-	MultiByteToWideChar(CP_ACP, 0, ansi.data(), int(ansi.size()), &wide[0], n);
+	MultiByteToWideChar(code_page, 0, text.data(), int(text.size()), &wide[0], n);
 	return narrow(wide);
 }
 

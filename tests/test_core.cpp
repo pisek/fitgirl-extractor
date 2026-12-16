@@ -192,7 +192,19 @@ void test_quote_arg() {
 
 } // namespace
 
+void test_is_utf8() {
+	CHECK(fg::is_utf8(""));
+	CHECK(fg::is_utf8("French\\RaceWheel.tga"));
+	CHECK(fg::is_utf8("RaceWheel \xE2\x80\x94 kopia.tga")); // em dash
+	CHECK(fg::is_utf8("\xF0\x9F\x8E\xAE"));                  // beyond the BMP
+	CHECK(!fg::is_utf8("RaceWheel \x97 kopia.tga"));          // em dash in Windows-1252
+	CHECK(!fg::is_utf8("caf\xE9"));                           // truncated sequence
+	CHECK(!fg::is_utf8("\xC0\xAF"));                          // overlong
+	CHECK(!fg::is_utf8("\xED\xA0\x80"));                      // surrogate
+}
+
 int main() {
+	test_is_utf8();
 	test_parse_args();
 	test_natural_sort_and_selection();
 	test_glob();
