@@ -70,8 +70,29 @@ std::string extension(const fs::path & p) {
 	return to_lower(p.extension().string());
 }
 
+// The paths of an MD5 list are in the ANSI code page of the machine that wrote it, not in UTF-8:
+// Warlords IV's lists "RaceWheel \x97 kopia.tga" (an em dash in Windows-1251 and 1252), which
+// boost refuses as a path. ASCII and UTF-8 paths are taken as they are; the others in the code
+// page under which the file exists: this machine's, then 1251 (FitGirl's) and 1252.
 fs::path resolve_listed(const fs::path & list_file, const std::string & relative) {
-	return (list_file.parent_path() / fs::path(relative)).lexically_normal().make_preferred();
+	auto resolve = [&](const std::string & utf8) {
+		return (list_file.parent_path() / fs::path(utf8)).lexically_normal().make_preferred();
+	};
+	if(is_utf8(relative)) {
+		return resolve(relative);
+	}
+	fs::path first;
+	for(unsigned code_page : { unsigned(GetACP()), 1251u, 1252u }) {
+		fs::path path = resolve(to_utf8(relative, code_page));
+		boost::system::error_code ec;
+		if(fs::exists(path, ec)) {
+			return path;
+		}
+		if(first.empty()) {
+			first = path;
+		}
+	}
+	return first;
 }
 
 // Absolute, without "." and ".." components, with backslashes.

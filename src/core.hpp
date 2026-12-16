@@ -37,6 +37,9 @@ extern const char usage_text[];
 
 std::string to_lower(std::string s);
 
+// Whether the bytes are valid UTF-8 (plain ASCII is).
+bool is_utf8(const std::string & s);
+
 // Sort order that puts fg-2.bin before fg-10.bin.
 bool natural_less(const std::string & a, const std::string & b);
 

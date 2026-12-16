@@ -118,6 +118,27 @@ options parse_args(const std::vector<std::string> & args) {
 	return o;
 }
 
+bool is_utf8(const std::string & s) {
+	for(std::size_t i = 0; i < s.size();) {
+		unsigned char c = static_cast<unsigned char>(s[i]);
+		// Lead bytes C0, C1 and F5.. never appear; E0, ED, F0 and F4 narrow the range of the next byte.
+		std::size_t more = c < 0x80 ? 0 : c < 0xC2 ? 4 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : c < 0xF5 ? 3 : 4;
+		if(more == 4 || s.size() - i <= more) {
+			return false;
+		}
+		for(std::size_t k = 1; k <= more; k++) {
+			unsigned char n = static_cast<unsigned char>(s[i + k]);
+			unsigned char low = k == 1 && c == 0xE0 ? 0xA0 : k == 1 && c == 0xF0 ? 0x90 : 0x80;
+			unsigned char high = k == 1 && c == 0xED ? 0x9F : k == 1 && c == 0xF4 ? 0x8F : 0xBF;
+			if(n < low || n > high) {
+				return false;
+			}
+		}
+		i += more + 1;
+	}
+	return true;
+}
+
 std::string to_lower(std::string s) {
 	for(char & c : s) {
 		c = char(lower(c));
