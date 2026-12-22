@@ -83,7 +83,7 @@ bool same_path(const fs::path & a, const fs::path & b) {
 	return to_lower(win(a)) == to_lower(win(b));
 }
 
-void check_bins(const fs::path & pack, const std::vector<std::string> & archives) {
+void check_bins(const fs::path & pack, const std::vector<std::string> & archives, bool required = false) {
 	fs::path md5_dir = pack / "MD5";
 	std::vector<fs::path> lists;
 	if(fs::is_directory(md5_dir)) {
@@ -94,6 +94,7 @@ void check_bins(const fs::path & pack, const std::vector<std::string> & archives
 		}
 	}
 	if(lists.empty()) {
+		if(required) throw fatal_error("--tools-bin requires an MD5 list in the pack");
 		warn("no MD5\\*.md5 in the pack directory; skipping .bin verification");
 		return;
 	}
@@ -114,6 +115,7 @@ void check_bins(const fs::path & pack, const std::vector<std::string> & archives
 		}
 	}
 	if(checked < archives.size()) {
+		if(required) throw fatal_error("tools archive is missing from the MD5 list");
 		warn(std::to_string(archives.size() - checked) + " selected .bin file(s) are not listed in MD5\\*.md5 and were not checked");
 	}
 }
@@ -305,13 +307,96 @@ archive_result run_archive(const prepared_tools & tools, const std::string & com
 	job_result job = run_in_job(self_exe(), args, timeout_ms, on_line);
 	end_progress();
 	if(job.timed_out) {
+		r.has_result = false;
 		r.errors.push_back("timed out after " + std::to_string(timeout_ms / 1000) + " s");
+	}
+	if(!job.timed_out && (!r.has_result || (job.exit_code != 0 && r.code == 0))) {
+		r.has_result = false;
+		r.errors.push_back("unexpected worker exit " + std::to_string(job.exit_code));
 	}
 	if(command == "l" && total_files >= 0) {
 		std::cout << "    " << total_files << " files, " << orig_mb << " MB unpacked, " << comp_mb << " MB packed"
 		          << std::endl;
 	}
 	return r;
+}
+
+// Inspect the original arc.ini before expanding {tmp}. Unused methods are common.
+std::vector<std::string> missing_commands(const fs::path & dir, bool report) {
+	if(!fs::is_directory(dir)) throw fatal_error("setup.exe has no temporary tool directory");
+	auto ini = find_file(dir, "arc.ini");
+	if(ini.empty()) throw fatal_error("cannot identify unpack commands without arc.ini");
+
+	std::vector<std::string> missing;
+	auto names = unpack_executables(read_file(ini));
+	if(report) log("arc.ini: " + std::to_string(names.size()) + " local unpack commands");
+	for(const auto & exe : names) {
+		bool present = fs::is_regular_file(dir / exe);
+		if(report) log(std::string(present ? "Present: " : "Missing: ") + exe);
+		if(!present) missing.push_back(exe);
+	}
+	return missing;
+}
+
+// Staging is opt-in. Never replace the installer's unarc.dll, CLS plugins or existing tools.
+void require_plain_path(const fs::path & path) {
+	DWORD attrs = GetFileAttributesW(path.c_str());
+	if(attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+		throw fatal_error("cannot stage through a missing path or reparse point: " + path.string());
+	}
+}
+
+void stage_tools(const prepared_tools & tools, const fs::path & archive, const fs::path & work,
+                 const std::vector<std::string> & missing, const options & o) {
+	fs::path staging = work / "helpers";
+	if(!fs::create_directory(staging)) throw fatal_error("cannot create helper staging directory");
+	log("Preparing tools from " + archive.filename().string());
+	auto r = run_archive(tools, "x", archive, { "-o+", "-dp" + win(staging), "-w" + win(work / "tmp") },
+	                     o.timeout_hours, o.verbose);
+	if(!r.has_result || r.code != 0) {
+		throw fatal_error("helper extraction failed" + (r.errors.empty() ? std::string() : ": " + r.errors.back()));
+	}
+
+	require_plain_path(staging);
+	require_plain_path(tools.dir);
+	std::vector<fs::path> selected;
+	std::vector<std::string> found;
+	for(fs::recursive_directory_iterator it(staging), end; it != end; ++it) {
+		require_plain_path(it->path());
+		if(fs::is_directory(it->status())) continue;
+		auto rel = it->path().lexically_relative(staging);
+		if(!fs::is_regular_file(it->status()) || !is_helper_file(rel.generic_string(), missing)) continue;
+		selected.push_back(rel);
+		auto name = to_lower(rel.generic_string());
+		if(std::find(missing.begin(), missing.end(), name) != missing.end()) found.push_back(name);
+	}
+	if(found.empty()) {
+		throw fatal_error("helper archive contains none of the missing executables named in arc.ini. Data extraction not started.");
+	}
+	std::size_t added = 0;
+	for(const auto & rel : selected) {
+		if(!is_helper_file(rel.generic_string(), found)) continue;
+		auto dir = tools.dir;
+		for(const auto & part : rel.parent_path()) {
+			dir /= part;
+			if(!fs::exists(dir)) fs::create_directory(dir);
+			require_plain_path(dir);
+		}
+		auto target = tools.dir / rel;
+		if(fs::exists(target)) {
+			require_plain_path(target);
+			log("Kept existing " + rel.generic_string());
+			continue;
+		}
+		fs::copy_file(staging / rel, target);
+		if(o.verbose) log("Staged " + rel.generic_string());
+		++added;
+	}
+	for(const auto & exe : found) {
+		if(!fs::is_regular_file(tools.dir / exe)) throw fatal_error("failed to stage " + exe);
+	}
+	log("Added " + std::to_string(added) + " temporary helper file(s)");
+	log("Restored " + std::to_string(found.size()) + " missing unpack command(s)");
 }
 
 std::size_t copy_tree(const fs::path & from, const fs::path & to) {
@@ -399,47 +484,67 @@ int run(const options & o) {
 			bins.push_back(p.filename().string());
 		}
 	}
-	std::vector<std::string> archives = select_names(bins, o.only, o.exclude);
-	if(archives.empty()) {
-		throw fatal_error("no .bin archives selected in " + pack.string());
-	}
+	auto plan = plan_archives(bins, o);
+	const auto & archives = plan.data;
 	std::string names;
 	for(const std::string & name : archives) {
 		names += (names.empty() ? "" : ", ") + name;
 	}
-	log("Archives: " + names);
+	if(!o.inspect_tools) log("Archives: " + names);
 	std::string wine = wine_version();
 	if(!wine.empty()) {
 		log("Running under " + wine);
 	}
 
-	if(!o.skip_bin_check && !o.list) {
+	if(!plan.tools.empty()) {
+		warn("helpers can run as your user. Use only trusted packs. MD5 does not establish trust.");
+		check_bins(pack, { plan.tools }, true);
+	}
+	if(!o.skip_bin_check && !o.list && !o.inspect_tools) {
 		check_bins(pack, archives);
 	}
 
 	fs::path dest;
 	fs::path work;
-	if(o.list) {
+	if(o.list || o.inspect_tools) {
 		work = fs::temp_directory_path() / ("fitgirl-extractor-" + std::to_string(GetCurrentProcessId()));
 	} else {
 		dest = full_path(host_path(o.dest));
 		fs::create_directories(dest);
 		// Installer files and the temp files of unarc.dll and the CLS/external tools, on the destination disk.
 		work = dest / work_dir_name;
+		if(!plan.tools.empty()) work += "-" + std::to_string(GetCurrentProcessId());
+	}
+	if(o.inspect_tools || !plan.tools.empty()) {
+		if(!fs::create_directory(work)) throw fatal_error("work directory already exists: " + work.string());
+	} else {
+		fs::remove_all(work);
 	}
 	scoped_remove cleanup{ work };
-	fs::remove_all(work);
 	fs::path temp = work / "tmp";
 	fs::create_directories(temp);
 
 	fs::path installer = work / "setup";
 	extract_setup(setup, installer);
+	std::vector<std::string> missing;
+	if(o.inspect_tools || !plan.tools.empty()) {
+		missing = missing_commands(installer / "tmp", o.inspect_tools || o.verbose);
+		if(o.inspect_tools) {
+			log("Inspection only. A missing command may be unused. No pack DLL or helper was run.");
+			return 0;
+		}
+		if(missing.empty()) throw fatal_error("no local unpack commands missing. Omit --tools-bin.");
+	}
+
 	// CLS.ini uses {app} only for temp paths (TempPath, ldmfTempPath); pointing it at the game folder
 	// itself breaks magic2l's temp handling, so it gets the temp folder.
 	std::vector<std::pair<std::string, std::string>> replacements = {
 		{ "{app}", win(temp) }, { "{src}", win(pack) }, { "{tmp}", win(installer / "tmp") },
 	};
 	prepared_tools tools = prepare_tools(installer / "tmp", replacements);
+	if(!plan.tools.empty()) {
+		stage_tools(tools, pack / plan.tools, work, missing, o);
+	}
 
 	std::vector<std::string> failed;
 	for(const std::string & name : archives) {

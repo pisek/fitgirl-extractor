@@ -96,6 +96,67 @@ void test_natural_sort_and_selection() {
 	CHECK(fg::natural_less("fg-99999999999999999999.bin", "fg-100000000000000000000.bin")); // no overflow
 }
 
+void test_tools_archive() {
+	auto inspect = fg::parse_args({ "pack", "--inspect-tools" });
+	CHECK(inspect.inspect_tools && inspect.dest.empty() && !inspect.list);
+	CHECK(fg::plan_archives({}, inspect).data.empty());
+	auto o = fg::parse_args({ "pack", "-d", "output", "--tools-bin=FG-06.BIN", "--only", "fg-01.bin" });
+	strings bins = { "fg-06.bin", "fg-02.bin", "fg-01.bin" };
+	auto ordinary = fg::plan_archives(bins, fg::parse_args({ "pack", "-d", "output" }));
+	CHECK(ordinary.tools.empty());
+	CHECK_EQ(ordinary.data, strings({ "fg-01.bin", "fg-02.bin", "fg-06.bin" }));
+	auto plan = fg::plan_archives(bins, o);
+	CHECK_EQ(plan.tools, std::string("fg-06.bin"));
+	CHECK_EQ(plan.data, strings({ "fg-01.bin" }));
+	o.only.clear();
+	CHECK_EQ(fg::plan_archives(bins, o).data, strings({ "fg-01.bin", "fg-02.bin" }));
+	CHECK(throws<fg::usage_error>([&] { fg::plan_archives({ "fg-01.bin" }, o); }));
+	CHECK(throws<fg::usage_error>([&] { fg::plan_archives({ "fg-06.bin" }, o); }));
+	CHECK(throws<fg::usage_error>([&] { fg::plan_archives({ "fg-01.bin", "fg-06.bin", "FG-06.BIN" }, o); }));
+	o.exclude = { "*06*" };
+	CHECK(throws<fg::usage_error>([&] { fg::plan_archives(bins, o); }));
+	for(const auto & bad : { "", ".bin", "a.exe", "C:x.bin", "../a.bin", "..\\a.bin", "fg-*.bin", "fg-0?.bin", "fg-[6].bin" }) {
+		CHECK(throws<fg::usage_error>([&] { fg::parse_args({ "pack", "-d", "out", "--tools-bin", bad }); }));
+	}
+	for(const auto & bad : { "--list", "--tools-bin=z.bin", "--skip-bin-check", "--inspect-tools" }) {
+		CHECK(throws<fg::usage_error>([&] { fg::parse_args({ "pack", "-d", "out", "--tools-bin=x.bin", bad }); }));
+	}
+	CHECK(throws<fg::usage_error>([] { fg::parse_args({ "pack", "--inspect-tools", "--list" }); }));
+}
+
+void test_helper_selection() {
+	std::string ini = "[External compressor:a]\r\nUnpackCmd = \"{tmp}\\XT3\\Xtool.exe\" -d\r\n"
+	                  " unpackcmd\t= .\\xt3\\xtool.exe -d\nunpackcmd=RPF.exe\n"
+	                  "unpackcmd = \"with space/tool.exe\" /d\n; unpackcmd = evil.exe\n"
+	                  "unpackcmd=..\\escape.exe\nunpackcmd=C:\\Windows\\bad.exe\n"
+	                  "unpackcmd=\\\\server\\bad.exe\nunpackcmd=folder\\..\\bad.exe\n"
+	                  "unpackcmd=bad.exe:stream.exe\nunpackcmd=NUL.exe\nunpackcmd=com1.exe\n"
+	                  "packcmd=ignore.exe\nunpackcmd=\"noend.exe\nunpackcmd=\"weird.exe\".ini\n"
+	                  "unpackcmd=piggy.dll -d\nunpackcmd=xt3a\\xtool -d";
+	auto names = fg::unpack_executables(ini);
+	CHECK_EQ(names, strings({ "xt3/xtool.exe", "rpf.exe", "with space/tool.exe", "xt3a/xtool.exe" }));
+	for(const auto & good : { "XT3\\xtool.exe", "xt3/arc-bpku.dll", "XT3/xtool.ini", "rpf.exe", "with space/tool.exe" }) {
+		CHECK(fg::is_helper_file(good, names));
+	}
+	for(const auto & bad : { "xt3/.exe", "other/xtool.exe", "other.exe", "xt3/bad.cmd", "xt3/file", "xt3/bad.txt", "xt3/deep/file.dll",
+	                        "../xt3/q.exe", "xt3/../z.dll", "xt3/C:bad.exe", "xt3/file.exe:hello.dll", "xt3/aux.dll",
+	                        "/xt3/q.exe", "xt3//file.dll", "xt3./q.exe", "unarc.dll", "arc.ini", "cls-srep.dll" }) {
+		CHECK(!fg::is_helper_file(bad, names));
+	}
+	CHECK(!fg::is_helper_file("xt3/xtool.exe", {}));
+	CHECK(!fg::is_helper_file("xt3a/preflate.dll", { "xt3/xtool.exe" }));
+	CHECK_EQ(fg::unpack_executables(""), strings());
+
+	// A helper-only archive can contain multiple xtool builds with different side files.
+	strings helpers = { "xt3/xtool.exe", "xt3a/xtool.exe", "awc.exe", "rpf.exe", "ttpf.exe" };
+	for(const auto & path : { "awc.exe", "rpf.exe", "ttpf.exe", "xt3/arc-bpku.dll", "xt3/bik.ini", "xt3/bk2.ini",
+	                          "xt3/clsw.exe", "xt3/xtool.exe", "xt3/xtool.ini", "xt3a/hif2raw_dll.dll",
+	                          "xt3a/preflate_dll.dll", "xt3a/raw2hif_dll.dll", "xt3a/xtool.exe", "xt3a/zlibwapi.dll" }) {
+		CHECK(fg::is_helper_file(path, helpers));
+	}
+	CHECK(!fg::is_helper_file("xtool.exe", helpers));
+}
+
 void test_glob() {
 	CHECK(fg::glob_match("*.bin", "fg-01.BIN"));
 	CHECK(fg::glob_match("fg-??.bin", "fg-01.bin"));
@@ -196,6 +257,8 @@ int main() {
 	test_parse_args();
 	test_natural_sort_and_selection();
 	test_glob();
+	test_tools_archive();
+	test_helper_selection();
 	test_md5_list();
 	test_placeholders();
 	test_cls_namespace();
