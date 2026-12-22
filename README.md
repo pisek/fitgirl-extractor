@@ -45,8 +45,10 @@ Set `WINEDEBUG=-all` to silence Wine's diagnostics. On Windows, run the exe dire
 
 | Option | Meaning |
 |---|---|
-| `-d, --dest DIR` | where to unpack the game (required unless `--list`) |
+| `-d, --dest DIR` | where to unpack the game (except for listing or inspection) |
 | `--list` | only list archive contents |
+| `--inspect-tools` | list local unpack commands from the installer's `arc.ini` and show which are missing |
+| `--tools-bin FILE` | prepare missing helpers from one trusted `.bin` before unpacking data archives |
 | `--only GLOB` / `--exclude GLOB` | choose `.bin` files, e.g. `--exclude 'fg-selective-*'` (repeatable; `*`, `?` and `[...]`, case-insensitive) |
 | `--skip-bin-check` | don't check the `.bin` files against `MD5\*.md5` first |
 | `--skip-verify` | don't verify unpacked files against `_Redist\*.md5` |
@@ -56,6 +58,25 @@ Set `WINEDEBUG=-all` to silence Wine's diagnostics. On Windows, run the exe dire
 
 Exit code: 0 if everything unpacked and matched FitGirl's MD5 list, 1 if an archive failed or verification
 found problems, 2 on other errors.
+
+### Packs with a separate tools archive
+
+Some installers ship additional decompressors in a separate archive. Use inspection to check
+which commands are absent from the installer's temporary directory. This reads `setup.exe` as
+data without starting the archive worker. Unused methods may also appear as missing.
+
+    fitgirl-extractor.exe D:\Pack --inspect-tools
+    fitgirl-extractor.exe D:\Pack -d D:\Output --tools-bin fg-06.bin --only fg-01.bin --skip-verify
+
+Replace the example filenames with the ones for your pack. The example skips final verification
+because it selects a single data archive. Input checks still run. Use this option only with trusted
+files. The extracted tools can execute code as your user. The helper archive must match the
+pack's MD5 list, which checks consistency but does not authenticate the publisher.
+
+The named archive is extracted first into a fresh temporary folder on the destination drive.
+It is excluded from data extraction even when no `--only` filter is given. The extractor adds
+missing executables referenced by `unpackcmd` and sibling EXE, DLL and INI files in their
+dedicated subdirectories. It retains existing tools and stops if no missing executable matches.
 
 ## What it does
 

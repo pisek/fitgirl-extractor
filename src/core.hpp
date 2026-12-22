@@ -20,6 +20,8 @@ struct options {
 	std::string pack;
 	std::string dest;
 	bool list = false;
+	bool inspect_tools = false;
+	std::string tools_bin;
 	std::vector<std::string> only;
 	std::vector<std::string> exclude;
 	bool skip_bin_check = false;
@@ -46,6 +48,16 @@ bool glob_match(const std::string & pattern, const std::string & name);
 // Keeps the names matching any `only` pattern (all if empty) and no `exclude` pattern, naturally sorted.
 std::vector<std::string> select_names(std::vector<std::string> names, const std::vector<std::string> & only,
                                       const std::vector<std::string> & exclude);
+
+struct archive_plan {
+	std::string tools;
+	std::vector<std::string> data;
+};
+archive_plan plan_archives(const std::vector<std::string> & bins, const options & o);
+
+// Only simple local executable references are eligible for staging.
+std::vector<std::string> unpack_executables(const std::string & ini);
+bool is_helper_file(const std::string & relative, const std::vector<std::string> & missing);
 
 // One line of a QuickSFV-style list: "<md5> *..\dir\file". `path` uses '/' separators and is
 // relative to the directory of the list file (it may start with "../").

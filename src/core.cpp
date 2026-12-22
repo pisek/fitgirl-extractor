@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 
 namespace fg {
 
@@ -21,8 +22,10 @@ const char usage_text[] =
 	"PACK_DIR is the folder with setup.exe, the .bin files and (optionally) MD5\\.\n"
 	"\n"
 	"Options:\n"
-	"  -d, --dest DIR      where to unpack the game (required unless --list)\n"
+	"  -d, --dest DIR      where to unpack the game (except with --list or --inspect-tools)\n"
 	"      --list          only list archive contents\n"
+	"      --inspect-tools inspect setup's arc.ini without loading pack tools or opening .bin files\n"
+	"      --tools-bin FILE stage missing decompression helpers from one trusted .bin (requires MD5)\n"
 	"      --only GLOB     unpack only matching .bin files (repeatable)\n"
 	"      --exclude GLOB  skip matching .bin files (repeatable), e.g. 'fg-selective-*'\n"
 	"      --skip-bin-check  don't check the .bin files against MD5\\*.md5 first\n"
@@ -90,6 +93,14 @@ options parse_args(const std::vector<std::string> & args) {
 			if(value.empty() || *end != '\0' || !(o.timeout_hours > 0)) {
 				throw usage_error("--timeout needs a positive number of hours");
 			}
+		} else if(arg == "--inspect-tools") {
+			o.inspect_tools = true;
+		} else if(take_value(args, i, "--tools-bin", value)) {
+			if(!o.tools_bin.empty() || value.size() <= 4 || to_lower(value.substr(value.size() - 4)) != ".bin"
+			   || value.find_first_of("\\/:*?[]\"<>|") != std::string::npos || value[0] == '-') {
+				throw usage_error("--tools-bin requires one literal .bin filename in PACK_DIR");
+			}
+			o.tools_bin = value;
 		} else if(arg == "--list") {
 			o.list = true;
 		} else if(arg == "--skip-bin-check") {
@@ -112,8 +123,15 @@ options parse_args(const std::vector<std::string> & args) {
 	if(o.pack.empty()) {
 		throw usage_error("no pack directory given");
 	}
-	if(!o.list && o.dest.empty()) {
-		throw usage_error("--dest is required (or use --list)");
+	if(o.inspect_tools && (o.list || !o.tools_bin.empty() || !o.only.empty() || !o.exclude.empty()
+	                       || o.skip_verify || o.skip_bin_check || !o.dest.empty())) {
+		throw usage_error("--inspect-tools cannot be combined with archive selection, verification or destination options");
+	}
+	if(!o.tools_bin.empty() && (o.list || o.skip_bin_check)) {
+		throw usage_error("--tools-bin cannot be used with --list or --skip-bin-check");
+	}
+	if(!o.list && !o.inspect_tools && o.dest.empty()) {
+		throw usage_error("--dest is required (or use --list or --inspect-tools)");
 	}
 	return o;
 }
@@ -230,6 +248,126 @@ std::vector<std::string> select_names(std::vector<std::string> names, const std:
 	}
 	std::sort(selected.begin(), selected.end(), natural_less);
 	return selected;
+}
+
+archive_plan plan_archives(const std::vector<std::string> & bins, const options & o) {
+	archive_plan plan;
+	if(o.inspect_tools) {
+		return plan;
+	}
+	std::vector<std::string> candidates;
+	for(const std::string & name : bins) {
+		if(!o.tools_bin.empty() && to_lower(name) == to_lower(o.tools_bin)) {
+			if(!plan.tools.empty()) {
+				throw usage_error("ambiguous --tools-bin filename");
+			}
+			plan.tools = name;
+		} else {
+			candidates.push_back(name);
+		}
+	}
+	if(!o.tools_bin.empty()) {
+		if(plan.tools.empty()) {
+			throw usage_error("tools archive not found: " + o.tools_bin);
+		}
+		if(select_names({ plan.tools }, {}, o.exclude).empty()) {
+			throw usage_error("--tools-bin conflicts with --exclude");
+		}
+	}
+	plan.data = select_names(candidates, o.only, o.exclude);
+	if(plan.data.empty()) {
+		throw usage_error("no data archives selected");
+	}
+	return plan;
+}
+
+namespace {
+
+std::string trim_value(const std::string & s) {
+	auto first = s.find_first_not_of(" \t\r");
+	return first == std::string::npos ? std::string() : s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+}
+
+// Use '/' for matching. No absolute paths, streams, device names, dot components or wildcards.
+bool simple_name(const std::string & s) {
+	if(s.empty() || s.size() > 200 || s.find_first_not_of(
+	    "abcdefghijklmnopqrstuvwxyz0123456789_-. /") != std::string::npos) return false;
+	for(std::size_t p = 0;;) {
+		auto end = s.find('/', p);
+		std::string part = s.substr(p, end - p);
+		if(part.empty() || part.front() == ' ' || part.back() == '.' || part.back() == ' ') return false;
+		std::string base = trim_value(part.substr(0, part.find('.')));
+		if(base.empty()) return false;
+		if(base == "nul" || base == "aux" || base == "con" || base == "prn" ||
+		   (base.size() == 4 && (base.substr(0, 3) == "com" || base.substr(0, 3) == "lpt") &&
+		    is_digit(base.back()))) return false;
+		if(end == std::string::npos) return true;
+		p = end + 1;
+	}
+}
+
+std::string helper_command(std::string cmd) {
+	if(cmd.empty()) return {};
+	if(cmd.front() == '"') {
+		auto end = cmd.find('"', 1);
+		if(end == std::string::npos || (end + 1 < cmd.size() && cmd[end + 1] != ' ' && cmd[end + 1] != '\t')) {
+			return {};
+		}
+		cmd = cmd.substr(1, end - 1);
+	} else {
+		cmd = cmd.substr(0, cmd.find_first_of(" \t"));
+	}
+	cmd = to_lower(cmd);
+	std::replace(cmd.begin(), cmd.end(), '\\', '/');
+	if(cmd.compare(0, 6, "{tmp}/") == 0) cmd.erase(0, 6);
+	if(cmd.compare(0, 2, "./") == 0) cmd.erase(0, 2);
+
+	if(!simple_name(cmd)) return {};
+	auto slash = cmd.rfind('/');
+	auto file = cmd.substr(slash == std::string::npos ? 0 : slash + 1);
+	if(file.find('.') == std::string::npos) {
+		cmd += ".exe";
+	} else if(file.size() <= 4 || file.substr(file.size() - 4) != ".exe") {
+		return {};
+	}
+	return cmd;
+}
+
+} // namespace
+
+std::vector<std::string> unpack_executables(const std::string & ini) {
+	std::vector<std::string> names;
+	std::istringstream input(ini);
+	std::string line;
+	while(std::getline(input, line)) {
+		auto eq = line.find('=');
+		if(eq == std::string::npos || to_lower(trim_value(line.substr(0, eq))) != "unpackcmd") {
+			continue;
+		}
+		std::string exe = helper_command(trim_value(line.substr(eq + 1)));
+		if(!exe.empty() && std::find(names.begin(), names.end(), exe) == names.end()) {
+			names.push_back(exe);
+		}
+	}
+	return names;
+}
+
+bool is_helper_file(const std::string & relative, const std::vector<std::string> & missing) {
+	std::string s = to_lower(relative);
+	std::replace(s.begin(), s.end(), '\\', '/');
+	if(!simple_name(s)) return false;
+	auto slash = s.rfind('/');
+	for(const auto & exe : missing) {
+		if(s == exe) return true;
+		// Sidecars only in the same dedicated subdirectory, never a new DLL in unarc's root.
+		if(slash != std::string::npos && slash == exe.rfind('/') && s.compare(0, slash, exe, 0, slash) == 0) {
+			auto dot = s.rfind('.');
+			if(dot == std::string::npos) return false;
+			auto ext = s.substr(dot);
+			return ext == ".ini" || ext == ".dll" || ext == ".exe";
+		}
+	}
+	return false;
 }
 
 std::vector<md5_entry> parse_md5_list(const std::string & contents) {
