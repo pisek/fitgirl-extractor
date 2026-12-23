@@ -67,6 +67,20 @@ bool contains_global_namespace(const std::string & data);
 // Returns the patched offsets.
 std::vector<std::size_t> blank_global_namespace(std::string & data);
 
+// The programs arc.ini's "unpackcmd" lines start (first word, unquoted), lower case with '\\'
+// separators, e.g. "xt3\\xtool.exe"; relative ones are looked up in the tool directory. Sorted, unique.
+std::vector<std::string> external_tools(const std::string & arc_ini);
+
+// Lower-cases an archive member path and uses '\\' separators, for comparing with external_tools().
+std::string normalize_member(const std::string & path);
+
+// The installer unpacks some archives into a subfolder of the game (e.g. {app}\\game). Given the files
+// one archive produced (`members`, relative to the destination) and FitGirl's MD5 list (`listed`, paths
+// relative to the destination), returns the folder ("game\\") under which all members that the list
+// knows are listed, or "" if they are listed where they are, unknown, or ambiguous. Compares
+// case-insensitively; the result uses '\\' separators.
+std::string listed_prefix(const std::vector<std::string> & members, const std::vector<std::string> & listed);
+
 // Throws std::runtime_error if `image` is not a PE file.
 bool pe_is_large_address_aware(const std::string & image);
 
