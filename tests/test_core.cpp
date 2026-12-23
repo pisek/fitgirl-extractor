@@ -190,6 +190,37 @@ void test_quote_arg() {
 	CHECK_EQ(fg::quote_arg("no\\space\\"), std::string("no\\space\\")); // unquoted: backslashes stay literal
 }
 
+void test_external_tools() {
+	std::string ini = "[External compressor:rzs]\r\nheader    = 0\r\nunpackcmd = rz-1.03.7-stdio.exe e -y $stdio$ <stdin> <stdout>\r\n"
+	                  "[External compressor:xt3]\r\nUnpackCmd=xt3\\XTool.exe decode -t100p - - <stdin> <stdout>\r\n"
+	                  "  unpackcmd = \"my tools/x.exe\" d\r\n"
+	                  "packcmd = nz.exe a\r\nunpackcmdx = ignored.exe\r\nunpackcmd =\r\n"
+	                  "unpackcmd   = xt3\\xtool.exe decode\n";
+	CHECK_EQ(fg::external_tools(ini), strings({ "my tools\\x.exe", "rz-1.03.7-stdio.exe", "xt3\\xtool.exe" }));
+	CHECK(fg::external_tools("").empty());
+	CHECK_EQ(fg::normalize_member("XT3/Clsw.EXE"), std::string("xt3\\clsw.exe"));
+}
+
+void test_listed_prefix() {
+	strings listed = { "game/movies.rpf", "game/pack/a.rpf", "_Redist/x.exe", "game/Catalog000.bin" };
+	CHECK_EQ(fg::listed_prefix({ "movies.rpf" }, listed), std::string("game\\"));
+	CHECK_EQ(fg::listed_prefix({ "pack", "pack\\A.rpf", "unlisted.txt" }, listed), std::string("game\\"));
+	CHECK_EQ(fg::listed_prefix({ "game", "game\\Catalog000.bin", "AmericasLauncher.exe" }, listed), std::string());
+	CHECK_EQ(fg::listed_prefix({ "unknown.bin" }, listed), std::string());
+	CHECK_EQ(fg::listed_prefix({ "a.rpf" }, { "x/a.rpf", "y/a.rpf" }), std::string()); // ambiguous
+	CHECK_EQ(fg::listed_prefix({ "a.rpf", "b.rpf" }, { "x/a.rpf", "y/b.rpf" }), std::string());
+	CHECK_EQ(fg::listed_prefix({}, listed), std::string());
+
+	// A name listed in several folders: the folder that fits all members wins (seen in fg-03.bin).
+	strings gta = { "game/data/ttdb/ui/ttdb_ui.ttpf", "game/pack/core_restofworld/data/ttdb/ui/ttdb_ui.ttpf",
+	                "game/pack/core_restofworld001/data/ttdb/ui/ttdb_ui.ttpf", "game/data/ttdb/vfx/ttdb_vfx.ttpf",
+	                "game/pack/story000/data/ttdb/vfx/ttdb_vfx.ttpf", "game/levels.rpf", "Data/runners.json" };
+	CHECK_EQ(fg::listed_prefix({ "data", "data\\ttdb\\ui\\ttdb_ui.ttpf", "data\\ttdb\\vfx\\ttdb_vfx.ttpf", "levels.rpf" }, gta),
+	         std::string("game\\"));
+	CHECK_EQ(fg::listed_prefix({ "data\\ttdb\\ui\\ttdb_ui.ttpf" }, gta), std::string("game\\")); // shortest
+	CHECK_EQ(fg::listed_prefix({ "Data\\runners.json", "AmericasLauncher.exe" }, gta), std::string());
+}
+
 } // namespace
 
 int main() {
@@ -202,6 +233,8 @@ int main() {
 	test_large_address_aware();
 	test_worker_lines();
 	test_quote_arg();
+	test_external_tools();
+	test_listed_prefix();
 	std::cout << checks - failures << "/" << checks << " checks passed\n";
 	return failures ? 1 : 0;
 }

@@ -125,6 +125,19 @@ int worker_main(int argc, char * argv[]) {
 		emit("ERROR cannot use tool directory " + std::string(argv[2]) + ": " + error_message(GetLastError()));
 		finish(2);
 	}
+	// unarc.dll starts external decompressors (arc.ini's unpackcmd, e.g. rz-1.03.7-stdio.exe) by bare
+	// name. Wine's CreateProcess doesn't search the current directory once SetDllDirectory is set, so
+	// put the tool directory on PATH (inherited by the tools, which may start further helpers).
+	{
+		std::string path = tooldir;
+		DWORD size = GetEnvironmentVariableA("PATH", nullptr, 0);
+		if(size > 0) {
+			std::string old(size, '\0');
+			old.resize(GetEnvironmentVariableA("PATH", &old[0], size));
+			path += ";" + old;
+		}
+		SetEnvironmentVariableA("PATH", path.c_str());
+	}
 	HMODULE dll = LoadLibraryA("unarc.dll");
 	if(!dll) {
 		emit("ERROR cannot load unarc.dll: " + error_message(GetLastError()));

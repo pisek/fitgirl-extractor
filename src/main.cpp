@@ -3,7 +3,7 @@
 //   1. checks the .bin files against MD5\*.md5 (if present),
 //   2. unpacks the installer's files from setup.exe (embedded innoextract),
 //   3. prepares FitGirl's tools (unarc.dll, CLS plugins, external compressors) and fixes known
-//      incompatibilities,
+//      incompatibilities, and unpacks a separate archive of external decompressors into the tool folder,
 //   4. unpacks each archive with unarc.dll in a worker process (worker.cpp),
 //   5. copies the installer's regular files (e.g. _Redist) and verifies the result against
 //      _Redist\*.md5 (if present).
@@ -233,10 +233,12 @@ struct archive_result {
 	int code = 0;
 	std::vector<std::string> errors;
 	long long files = 0;
+	std::vector<std::string> names; // member names, if collected
 };
 
 archive_result run_archive(const prepared_tools & tools, const std::string & command, const fs::path & archive,
-                           const std::vector<std::string> & options, double timeout_hours, bool verbose) {
+                           const std::vector<std::string> & options, double timeout_hours, bool verbose,
+                           bool quiet = false) {
 	std::vector<std::string> args = { "--worker", win(tools.dir), command, win(archive) };
 	args.insert(args.end(), options.begin(), options.end());
 	if(!tools.arc_ini.empty()) {
@@ -258,6 +260,10 @@ archive_result run_archive(const prepared_tools & tools, const std::string & com
 		switch(line.kind) {
 			case worker_line::file: {
 				r.files++;
+				r.names.push_back(line.text);
+				if(quiet) {
+					break;
+				}
 				if(verbose || !tty) {
 					std::cout << "    " << line.text << std::endl;
 				} else {
@@ -307,7 +313,7 @@ archive_result run_archive(const prepared_tools & tools, const std::string & com
 	if(job.timed_out) {
 		r.errors.push_back("timed out after " + std::to_string(timeout_ms / 1000) + " s");
 	}
-	if(command == "l" && total_files >= 0) {
+	if(command == "l" && total_files >= 0 && !quiet) {
 		std::cout << "    " << total_files << " files, " << orig_mb << " MB unpacked, " << comp_mb << " MB packed"
 		          << std::endl;
 	}
@@ -330,6 +336,136 @@ std::size_t copy_tree(const fs::path & from, const fs::path & to) {
 		}
 	}
 	return count;
+}
+
+// External decompressors that arc.ini refers to but the installer doesn't contain.
+std::vector<std::string> missing_tools(const prepared_tools & tools) {
+	std::vector<std::string> missing;
+	if(tools.arc_ini.empty()) {
+		return missing;
+	}
+	for(const std::string & tool : external_tools(read_file(tools.arc_ini))) {
+		fs::path p(tool);
+		if(!p.is_absolute() && !fs::exists(tools.dir / p)) {
+			missing.push_back(tool);
+		}
+	}
+	return missing;
+}
+
+// Some repacks ship external decompressors (xtool, game-specific tools, ...) in a small .bin that the
+// installer unpacks into {tmp} before everything else. unarc.dll's "l" command reports no file names,
+// so small archives (also ones not selected with --only) are unpacked into a staging folder first;
+// those containing a tool that arc.ini needs and the installer lacks are copied into the tool
+// directory. Returns their names; they are not part of the game.
+std::vector<std::string> unpack_tool_archives(const prepared_tools & tools, const fs::path & pack,
+                                              const std::vector<std::string> & bins, const fs::path & work,
+                                              const options & o) {
+	const boost::uintmax_t max_tool_archive = 64ull << 20;
+	std::vector<std::string> unpacked;
+	std::vector<std::string> missing = missing_tools(tools);
+	for(const std::string & name : bins) {
+		if(missing.empty()) {
+			break;
+		}
+		if(fs::file_size(pack / name) > max_tool_archive) {
+			continue;
+		}
+		fs::path staging = work / "probe";
+		fs::path temp = work / "probe-tmp";
+		boost::system::error_code ec;
+		fs::remove_all(staging, ec);
+		fs::create_directories(staging);
+		fs::create_directories(temp);
+		archive_result r = run_archive(tools, "x", pack / name, { "-o+", "-dp" + win(staging), "-w" + win(temp) },
+		                               o.timeout_hours, false, true);
+		bool has_tool = false;
+		if(r.has_result && r.code == 0) {
+			for(const std::string & member : r.names) {
+				auto it = std::find(missing.begin(), missing.end(), normalize_member(member));
+				if(it != missing.end()) {
+					missing.erase(it);
+					has_tool = true;
+				}
+			}
+		}
+		if(has_tool) {
+			copy_tree(staging, tools.dir);
+			log("Unpacked decompressors from " + name + " into the tool folder");
+			unpacked.push_back(name);
+		}
+		fs::remove_all(staging, ec);
+		fs::remove_all(temp, ec);
+	}
+	return unpacked;
+}
+
+// Paths in the installer's _Redist\*.md5 lists, relative to the game folder.
+std::vector<std::string> listed_files(const fs::path & installer_app) {
+	std::vector<std::string> listed;
+	fs::path redist;
+	if(fs::is_directory(installer_app)) {
+		for(const fs::path & d : list_dir(installer_app, false)) {
+			if(to_lower(d.filename().string()) == "_redist") {
+				redist = d;
+			}
+		}
+	}
+	if(redist.empty()) {
+		return listed;
+	}
+	for(const fs::path & list : list_dir(redist, true)) {
+		if(extension(list) != ".md5") {
+			continue;
+		}
+		for(const md5_entry & entry : parse_md5_list(read_file(list))) {
+			if(entry.path.compare(0, 3, "../") == 0) {
+				listed.push_back(entry.path.substr(3));
+			}
+		}
+	}
+	return listed;
+}
+
+// Moves `from` to `to`, merging into existing folders.
+void move_merge(const fs::path & from, const fs::path & to) {
+	if(fs::is_directory(from) && fs::is_directory(to)) {
+		for(const fs::path & child : list_dir(from, true)) {
+			move_merge(child, to / child.filename());
+		}
+		for(const fs::path & child : list_dir(from, false)) {
+			move_merge(child, to / child.filename());
+		}
+		fs::remove(from);
+		return;
+	}
+	if(fs::exists(to)) {
+		fs::remove_all(to);
+	}
+	fs::create_directories(to.parent_path());
+	fs::rename(from, to);
+}
+
+// Moves what one archive unpacked into the subfolder FitGirl's MD5 list expects, if any.
+void relocate(const fs::path & dest, const std::vector<std::string> & members, const std::vector<std::string> & listed) {
+	std::string prefix = listed_prefix(members, listed);
+	if(prefix.empty()) {
+		return;
+	}
+	std::vector<std::string> tops;
+	for(const std::string & m : members) {
+		std::string top = m.substr(0, m.find_first_of("\\/"));
+		if(!top.empty() && std::find(tops.begin(), tops.end(), top) == tops.end()) {
+			tops.push_back(top);
+		}
+	}
+	fs::path target = dest / fs::path(prefix.substr(0, prefix.size() - 1));
+	for(const std::string & top : tops) {
+		if(fs::exists(dest / top)) {
+			move_merge(dest / top, target / top);
+		}
+	}
+	log("Moved into " + prefix + " (where _Redist\\fitgirl.md5 expects these files)");
 }
 
 std::string display_path(const fs::path & p, const fs::path & base) {
@@ -440,7 +576,14 @@ int run(const options & o) {
 		{ "{app}", win(temp) }, { "{src}", win(pack) }, { "{tmp}", win(installer / "tmp") },
 	};
 	prepared_tools tools = prepare_tools(installer / "tmp", replacements);
+	if(!o.list) {
+		std::vector<std::string> unpacked = unpack_tool_archives(tools, pack, bins, work, o);
+		archives.erase(std::remove_if(archives.begin(), archives.end(), [&](const std::string & name) {
+			return std::find(unpacked.begin(), unpacked.end(), name) != unpacked.end();
+		}), archives.end());
+	}
 
+	std::vector<std::string> listed = listed_files(installer / "app");
 	std::vector<std::string> failed;
 	for(const std::string & name : archives) {
 		fs::path archive = pack / name;
@@ -455,6 +598,7 @@ int run(const options & o) {
 			r = run_archive(tools, "x", archive, { "-o+", "-dp" + win(dest), "-w" + win(temp) }, o.timeout_hours, o.verbose);
 			if(r.has_result && r.code == 0) {
 				log(name + ": " + std::to_string(r.files) + " files in " + std::to_string((GetTickCount() - started) / 1000) + " s");
+				relocate(dest, r.names, listed);
 			}
 		}
 		if(!r.has_result || r.code != 0) {

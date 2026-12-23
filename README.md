@@ -65,9 +65,15 @@ found problems, 2 on other errors.
 3. Fills in Inno Setup placeholders in their `.ini` files (`{src}`, `{tmp}`, and `{app}`, which `CLS.ini` only uses
    for temp paths, so it's mapped to `<dest>\.fgtmp\tmp` to keep helper temp files out of the game folder)
    and applies the CLS namespace fix (see below).
-4. Unpacks each archive in a worker process (the same exe, started with `--worker`), which loads `unarc.dll` and calls
+4. If `arc.ini` names external decompressors the installer doesn't contain, looks for them in the small `.bin` files
+   (under 64 MB; also ones not selected with `--only`): FitGirl sometimes ships them in a separate archive
+   (e.g. xtool and game-specific tools) that the installer unpacks into `{tmp}` first. Such an archive is unpacked
+   into the tool folder and not into the game.
+5. Unpacks each archive in a worker process (the same exe, started with `--worker`), which loads `unarc.dll` and calls
    `FreeArcExtract(callback, "x", "-o+", "-dp<dest>", "-w<dest>\.fgtmp\tmp", "-cfg<tmp>\arc.ini", "--", <archive>, NULL)`.
-5. Copies the installer's regular files (e.g. `_Redist\`) into the destination, removes `.fgtmp` and verifies
+   The installer unpacks some archives into a subfolder (e.g. `{app}\game`); when all of an archive's files that
+   `_Redist\fitgirl.md5` lists are listed under one folder, they're moved there.
+6. Copies the installer's regular files (e.g. `_Redist\`) into the destination, removes `.fgtmp` and verifies
    everything against `_Redist\fitgirl.md5`.
 
 ## Incompatibilities this works around
@@ -80,6 +86,10 @@ found problems, 2 on other errors.
   surfacing as `archive data corrupted (decompression fails)`) and the helper hangs. Whenever a
   `cls-<name>.dll` has no `Global\` string, the unpacked copies of its `_x64.exe`/`_x86.exe` helpers get
   their standalone `Global\` string blanked (one byte). `setup.exe` itself is never modified.
+- **External tools not on the search path.** `unarc.dll` starts external decompressors by bare name
+  (e.g. `rz-1.03.7-stdio.exe`). Wine's `CreateProcess` doesn't search the current directory once
+  `SetDllDirectory` is set, so the tool was not found and the archive failed with
+  `archive data corrupted (decompression fails)`. The worker puts the tool folder first on `PATH`.
 - **arc.ini location.** `unarc.dll` looks for `arc.ini` (the external compressor definitions) next to a hard-coded
   `c:\unarc.dll`; without it every external method fails with `unsupported compression method`. FitGirl's build
   accepts `-cfg<file>` (no `=`), so the worker points it at the installer's copy and nothing is written to `C:\`.

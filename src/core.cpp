@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 namespace fg {
 
@@ -308,6 +309,100 @@ std::vector<std::size_t> blank_global_namespace(std::string & data) {
 		pos += needle.size() - 1;
 	}
 	return patched;
+}
+
+std::string normalize_member(const std::string & path) {
+	std::string s = to_lower(path);
+	std::replace(s.begin(), s.end(), '/', '\\');
+	return s;
+}
+
+std::vector<std::string> external_tools(const std::string & arc_ini) {
+	std::vector<std::string> tools;
+	std::size_t pos = 0;
+	while(pos < arc_ini.size()) {
+		std::size_t end = arc_ini.find('\n', pos);
+		std::string line = arc_ini.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+		pos = end == std::string::npos ? arc_ini.size() : end + 1;
+		std::size_t key = line.find_first_not_of(" \t");
+		if(key == std::string::npos || to_lower(line.substr(key, 9)) != "unpackcmd") {
+			continue;
+		}
+		std::size_t eq = line.find_first_not_of(" \t", key + 9);
+		if(eq == std::string::npos || line[eq] != '=') {
+			continue;
+		}
+		std::size_t start = line.find_first_not_of(" \t", eq + 1);
+		if(start == std::string::npos) {
+			continue;
+		}
+		std::string program;
+		if(line[start] == '"') {
+			std::size_t close = line.find('"', start + 1);
+			program = line.substr(start + 1, close == std::string::npos ? std::string::npos : close - start - 1);
+		} else {
+			std::size_t stop = line.find_first_of(" \t\r", start);
+			program = line.substr(start, stop == std::string::npos ? std::string::npos : stop - start);
+		}
+		if(!program.empty()) {
+			tools.push_back(normalize_member(program));
+		}
+	}
+	std::sort(tools.begin(), tools.end());
+	tools.erase(std::unique(tools.begin(), tools.end()), tools.end());
+	return tools;
+}
+
+std::string listed_prefix(const std::vector<std::string> & members, const std::vector<std::string> & listed) {
+	std::vector<std::string> known;
+	for(const std::string & l : listed) {
+		known.push_back(normalize_member(l));
+	}
+	std::sort(known.begin(), known.end());
+	// Folders that fit every member the list knows. A name can be listed under several folders
+	// (data\ttdb\ui\ttdb_ui.ttpf is in game\ and in game\pack\core_restofworld\), so keep the intersection.
+	std::vector<std::string> common;
+	bool any = false;
+	for(const std::string & m : members) {
+		std::string name = normalize_member(m);
+		if(name.empty()) {
+			continue;
+		}
+		std::vector<std::string> candidates;
+		if(std::binary_search(known.begin(), known.end(), name)) {
+			candidates.push_back(std::string());
+		}
+		std::string suffix = "\\" + name;
+		for(const std::string & k : known) {
+			if(k.size() > suffix.size() && k.compare(k.size() - suffix.size(), suffix.size(), suffix) == 0) {
+				candidates.push_back(k.substr(0, k.size() - name.size()));
+			}
+		}
+		if(candidates.empty()) {
+			continue; // unlisted file or a folder
+		}
+		std::sort(candidates.begin(), candidates.end());
+		if(!any) {
+			common = candidates;
+			any = true;
+		} else {
+			std::vector<std::string> both;
+			std::set_intersection(common.begin(), common.end(), candidates.begin(), candidates.end(),
+			                      std::back_inserter(both));
+			common.swap(both);
+		}
+	}
+	if(common.empty() || std::find(common.begin(), common.end(), std::string()) != common.end()) {
+		return std::string(); // unknown, inconsistent, or already where the list expects it
+	}
+	// Prefer the shallowest folder; two at the same depth are ambiguous.
+	std::sort(common.begin(), common.end(), [](const std::string & a, const std::string & b) {
+		return a.size() < b.size();
+	});
+	if(common.size() > 1 && common[0].size() == common[1].size()) {
+		return std::string();
+	}
+	return common[0];
 }
 
 bool pe_is_large_address_aware(const std::string & image) {
